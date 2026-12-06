@@ -1,0 +1,135 @@
+/* Post-quantum signature verification in the browser.
+ *
+ * Re-checks a Ksarovar type 0x10 transaction exactly as the node does:
+ *   sighash = keccak256(0x10 || rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas,
+ *                                    gas, to, value, data, accessList, publicKey]))
+ *   valid   = ML-DSA-44.Verify(publicKey, sighash, signature, context = "ksarovar/tx/v1")
+ *   sender  = keccak256(publicKey)[12:]
+ * ML-DSA-44 (NIST FIPS 204) comes from the open-source @noble/post-quantum library
+ * (js/vendor/noble-ml-dsa.min.js; self-audited, not yet independently audited);
+ * Keccak from js/keccak.js. */
+'use strict';
+(() => {
+  const K = (typeof window !== 'undefined' ? window : globalThis).ksrKeccak;
+  const ML = () => (typeof window !== 'undefined' ? window : globalThis).nobleMLDSA?.ml_dsa44;
+  const TX_CONTEXT = new TextEncoder().encode('ksarovar/tx/v1');
+  const PK_LEN = 1312;
+  const SIG_LEN = 2420;
+
+  // ------------------------------------------------ minimal RLP encoder
+  function concat(parts) {
+    const len = parts.reduce((s, p) => s + p.length, 0);
+    const out = new Uint8Array(len);
+    let o = 0;
+    for (const p of parts) {
+      out.set(p, o);
+      o += p.length;
+    }
+    return out;
+  }
+  function lengthBytes(n) {
+    const b = [];
+    while (n > 0) {
+      b.unshift(n & 0xff);
+      n = Math.floor(n / 256);
+    }
+    return Uint8Array.from(b);
+  }
+  function encodeLength(len, offset) {
+    if (len < 56) return Uint8Array.of(offset + len);
+    const lb = lengthBytes(len);
+    return concat([Uint8Array.of(offset + 55 + lb.length), lb]);
+  }
+  function rlp(item) {
+    if (Array.isArray(item)) {
+      const body = concat(item.map(rlp));
+      return concat([encodeLength(body.length, 0xc0), body]);
+    }
+    const b = item;
+    if (b.length === 1 && b[0] < 0x80) return b;
+    return concat([encodeLength(b.length, 0x80), b]);
+  }
+  /** hex quantity -> minimal big-endian bytes (0 -> empty) */
+  function qty(hex) {
+    let v = BigInt(hex || '0x0');
+    const out = [];
+    while (v > 0n) {
+      out.unshift(Number(v & 0xffn));
+      v >>= 8n;
+    }
+    return Uint8Array.from(out);
+  }
+  const bytes = (hex) => (hex && hex !== '0x' ? K.fromHex(hex) : new Uint8Array());
+
+  /** The signing hash of a type 0x10 transaction object from JSON-RPC. */
+  function sigHash(tx) {
+    const accessList = (tx.accessList || []).map((e) => [bytes(e.address), (e.storageKeys || []).map(bytes)]);
+    const fields = [
+      qty(tx.chainId),
+      qty(tx.nonce),
+      qty(tx.maxPriorityFeePerGas),
+      qty(tx.maxFeePerGas),
+      qty(tx.gas),
+      tx.to ? bytes(tx.to) : new Uint8Array(),
+      qty(tx.value),
+      bytes(tx.input),
+      accessList,
+      bytes(tx.pqPublicKey),
+    ];
+    return K.keccak256(concat([Uint8Array.of(0x10), rlp(fields)]));
+  }
+
+  /**
+   * Fully verifies a post-quantum transaction in this browser.
+   * Returns { ok, addressOk, signatureOk, sighash, ms, reason }.
+   */
+  function verifyTx(tx) {
+    if (Number(BigInt(tx.type)) !== 0x10 || !tx.pqPublicKey || !tx.pqSignature) {
+      return { ok: false, reason: 'not a post-quantum transaction' };
+    }
+    const ml = ML();
+    if (!ml) return { ok: false, reason: 'ML-DSA library not loaded' };
+    const t0 = performance.now();
+    const pk = bytes(tx.pqPublicKey);
+    const sig = bytes(tx.pqSignature);
+    if (pk.length !== PK_LEN || sig.length !== SIG_LEN) {
+      return { ok: false, reason: `wrong sizes (key ${pk.length} B, signature ${sig.length} B)` };
+    }
+    const derived = K.toHex(K.keccak256(pk)).slice(-40);
+    const addressOk = derived === tx.from.toLowerCase().slice(2);
+    const h = sigHash(tx);
+    let signatureOk = false;
+    try {
+      signatureOk = ml.verify(sig, h, pk, { context: TX_CONTEXT });
+    } catch {
+      signatureOk = false;
+    }
+    const ms = performance.now() - t0;
+    return {
+      ok: addressOk && signatureOk,
+      addressOk,
+      signatureOk,
+      sighash: K.toHex(h),
+      ms,
+      reason: !signatureOk ? 'signature does not verify' : !addressOk ? 'sender is not keccak256(publicKey)[12:]' : '',
+    };
+  }
+
+  // Results are deterministic: cache them per transaction hash and count each
+  // transaction once in the session statistics.
+  const cache = new Map();
+  const stats = { verified: 0, valid: 0, totalMs: 0 };
+  function verifyCached(tx) {
+    if (!cache.has(tx.hash)) {
+      const r = verifyTx(tx);
+      cache.set(tx.hash, r);
+      stats.verified++;
+      if (r.ok) stats.valid++;
+      stats.totalMs += r.ms || 0;
+    }
+    return cache.get(tx.hash);
+  }
+
+  const api = { verifyTx, verifyCached, sigHash, rlp, stats, TX_CONTEXT, PK_LEN, SIG_LEN };
+  (typeof window !== 'undefined' ? window : globalThis).ksrPQ = api;
+})();

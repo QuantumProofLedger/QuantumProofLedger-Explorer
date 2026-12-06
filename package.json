@@ -1,0 +1,8 @@
+{
+  "name": "ksarovar-explorer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Fully client-side block explorer for the Ksarovar chain",
+  "scripts": { "start": "node serve.js" }
+}
