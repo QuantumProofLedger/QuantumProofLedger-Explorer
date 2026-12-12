@@ -12,7 +12,7 @@ window.KSR_CONFIG = {
   ADDRESS_SCAN_BLOCKS: 1000,
   // Your own names for addresses (lower or mixed case), shown next to them
   LABELS: {
-    '0x461693f945011aF6C1DE192e19B1CD7cACcd2061': 'Ksarovar Faucet',
-    '0x78a7F04e5506cf1C54eef52aBB8e209209B22E86': 'Faucet server',
+    '0x7653C348F851caDB68b850016B96184C3f8128e5': 'Ksarovar Faucet',
+    '0xb69aB0183b8B8f78D4766Bdf2DFAb33b88e1664d': 'Faucet server (devnet dev account)',
   },
 };

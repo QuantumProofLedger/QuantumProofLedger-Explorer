@@ -15,13 +15,20 @@ at any node they trust.
 
 * **Dashboard:** latest block, finalized block, block time, base fee,
   transactions and throughput, gas use, pending pool, chain ID. Latest blocks
-  and transactions update live (WebSocket, with polling as a fallback).
+  and transactions update live (WebSocket, with polling as a fallback). A
+  quantum-shield banner shows the share of post-quantum transactions seen and
+  how many signatures your browser verified.
 * **Blocks:** status (Finalized / Safe / Unfinalized), gas bar, burned
-  fees, fee recipient, withdrawals (validator rewards), transactions.
+  fees, fee recipient, withdrawals (validator rewards), transactions, and a
+  **Quantum verification** panel that re-checks every signature in the block.
 * **Transactions:** status, value, fee and burn, gas, method name, logs with
-  known event names, and a **post-quantum signature panel**: the
-  ML-DSA-44 public key and signature, plus a check done in your browser that
+  known event names, and a **post-quantum signature panel**: the 1,312-byte
+  ML-DSA-44 public key and 2,420-byte signature, re-verified in your browser
+  exactly as the node does (below), plus the check that
   `keccak256(publicKey)[12:]` equals the sender address.
+* **Quantum security page (`#/quantum`):** how Ksarovar compares with ECDSA
+  chains, what is and is not post-quantum today, and a live check of recent
+  signatures.
 * **Addresses:** balance, nonce, contract code, the account's revealed
   post-quantum key, and recent activity found by scanning blocks in the
   browser (1,000 per click, configurable).
@@ -33,6 +40,21 @@ at any node they trust.
   system "reduce motion" setting.
 * **Safe rendering:** all chain data is inserted as text, never as HTML,
   and a strict Content-Security-Policy allows only the page's own scripts.
+
+## Signature verification in the browser
+
+For each type `0x10` transaction the explorer repeats the node's checks:
+
+```
+sighash = keccak256(0x10 || rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas,
+                                 gas, to, value, data, accessList, publicKey]))
+valid   = ML-DSA-44.Verify(publicKey, sighash, signature, context = "ksarovar/tx/v1")
+sender  = keccak256(publicKey)[12:]   must equal the transaction's "from"
+```
+
+ML-DSA-44 comes from the open-source `@noble/post-quantum` library
+(`js/vendor/noble-ml-dsa.min.js`), which is self-audited and not yet
+independently audited.
 
 ## Run it
 
@@ -78,7 +100,9 @@ indexing service, which is exactly what this explorer avoids.
 | `js/config.js` | Defaults (node URLs, labels) |
 | `js/rpc.js` | JSON-RPC client: batches, WebSocket live heads, polling fallback |
 | `js/keccak.js` | Keccak-256 and EIP-55 checksums (no dependencies) |
-| `js/app.js` | Router and pages: dashboard, block, transaction, address, search |
+| `js/pq.js` | Type `0x10` signing hash and ML-DSA-44 signature verification |
+| `js/vendor/noble-ml-dsa.min.js` | ML-DSA-44 from `@noble/post-quantum` (bundled) |
+| `js/app.js` | Router and pages: dashboard, block, transaction, address, quantum security, search |
 | `js/fx.js` | Background animation (shared with the faucet) |
 | `assets/logo.jpg` | Ksarovar logo |
 | `serve.js` | Optional local static server |
