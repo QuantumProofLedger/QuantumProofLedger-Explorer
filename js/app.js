@@ -285,6 +285,9 @@
   let routeToken = 0;
   let currentView = null;
   const view = () => $('#view');
+  // Puts a page into #view. Optional parts are passed as null/false; the DOM's own
+  // replaceChildren() would show those as the text "null", so they are dropped here.
+  const show = (...kids) => view().replaceChildren(...kids.filter((k) => k !== null && k !== undefined && k !== false));
 
   function route() {
     const token = ++routeToken;
@@ -293,14 +296,14 @@
     window.scrollTo({ top: 0 });
     document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.page === (page || 'home')));
     currentView = page || 'home';
-    const guard = (fn) => fn(token).catch((e) => token === routeToken && view().replaceChildren(errorBox(e.message)));
+    const guard = (fn) => fn(token).catch((e) => token === routeToken && show(errorBox(e.message)));
     if (!page) return guard(renderHome);
     if (page === 'block') return guard((t) => renderBlock(t, arg));
     if (page === 'tx') return guard((t) => renderTx(t, arg));
     if (page === 'address') return guard((t) => renderAddress(t, arg));
     if (page === 'search') return guard((t) => runSearch(t, arg));
     if (page === 'quantum') return guard(renderQuantum);
-    view().replaceChildren(errorBox('Page not found.'));
+    show(errorBox('Page not found.'));
   }
   const live = (token) => token === routeToken;
 
@@ -309,7 +312,7 @@
     h('div', { class: 'stat' }, h('span', { class: 'label' }, labelText), h('span', { class: 'value', id: `s-${key}` }, '…'), h('span', { class: 'sub', id: `s-${key}-sub` }, sub || ''));
 
   async function renderHome(token) {
-    view().replaceChildren(
+    show(
       h('section', { class: 'hero reveal' },
         h('h1', { class: 'title' }, 'Explore the ', h('span', { class: 'grad' }, 'post-quantum'), ' chain'),
         h('p', { class: 'lede' }, 'Blocks, transactions and accounts of Ksarovar, read live from the node by your browser. No servers, no database, no indexer.')),
@@ -491,13 +494,13 @@
 
   // ================================================================ block
   async function renderBlock(token, id) {
-    view().replaceChildren(loading());
+    show(loading());
     let b;
     if (/^\d+$/.test(id)) b = await rpc.call('eth_getBlockByNumber', [hex(id), true]);
     else if (isHash(id)) b = await rpc.call('eth_getBlockByHash', [id, true]);
     else throw new Error('That is not a block number or block hash.');
     if (!live(token)) return;
-    if (!b) return view().replaceChildren(errorBox(`Block ${id} was not found (it may not exist yet).`));
+    if (!b) return show(errorBox(`Block ${id} was not found (it may not exist yet).`));
     const n = num(b.number);
     const gasUsed = num(b.gasUsed);
     const burned = big(b.baseFeePerGas) * big(b.gasUsed);
@@ -516,7 +519,7 @@
         h('span', { class: 'end' }, h('span', { class: 'value-chip' }, ksr(big(tx.value), 4)))));
 
     const wd = b.withdrawals || [];
-    view().replaceChildren(
+    show(
       h('div', { class: 'page-head reveal' }, h('div', null, h('div', { class: 'eyebrow' }, 'Block'), h('h1', { class: 'page-title mono' }, `#${fmtInt(n)}`)), nav),
       panel('Overview', statusBadge(n), kv([
         ['Block hash', h('span', { class: 'mono wrap' }, b.hash), copyBtn(b.hash)],
@@ -550,10 +553,10 @@
   // ================================================================ transaction
   async function renderTx(token, hash) {
     if (!isHash(hash)) throw new Error('That is not a transaction hash (0x + 64 hex characters).');
-    view().replaceChildren(loading());
+    show(loading());
     const [tx, rc] = await rpc.batch([['eth_getTransactionByHash', [hash]], ['eth_getTransactionReceipt', [hash]]]);
     if (!live(token)) return;
-    if (!tx) return view().replaceChildren(errorBox('Transaction not found on this node.'));
+    if (!tx) return show(errorBox('Transaction not found on this node.'));
     const blockNum = tx.blockNumber ? num(tx.blockNumber) : null;
     const block = blockNum !== null ? (await fetchBlocks([blockNum]))[0] : null;
     if (!live(token)) return;
@@ -595,7 +598,7 @@
     }
 
     const logs = rc?.logs || [];
-    view().replaceChildren(
+    show(
       h('div', { class: 'page-head reveal' }, h('div', null, h('div', { class: 'eyebrow' }, 'Transaction'), h('h1', { class: 'page-title mono wrap' }, hashText(hash, 14, 10))),
         pending ? badge('Pending', 'warn big') : ok ? badge('✓ Success', 'ok big') : badge('✗ Failed', 'err big')),
       panel('Overview', type === 16 ? badge('Post-quantum', 'pq') : null, kv([
@@ -630,7 +633,7 @@
   // ================================================================ address
   async function renderAddress(token, addr) {
     if (!isAddr(addr)) throw new Error('That is not an address (0x + 40 hex characters).');
-    view().replaceChildren(loading());
+    show(loading());
     const [bal, nonce, code] = await rpc.batch([
       ['eth_getBalance', [addr, 'latest']],
       ['eth_getTransactionCount', [addr, 'latest']],
@@ -699,7 +702,7 @@
     }
     more.addEventListener('click', () => scan().catch((e) => (info.textContent = e.message)));
 
-    view().replaceChildren(
+    show(
       h('div', { class: 'page-head reveal' },
         h('div', null, h('div', { class: 'eyebrow' }, isContract ? 'Contract' : 'Account'),
           h('h1', { class: 'page-title mono wrap' }, hashText(c, 12, 10)), label(c) ? h('div', null, h('span', { class: 'tag big' }, label(c))) : null),
@@ -746,6 +749,17 @@
       step(4, 'Check the sender', 'sender == keccak256(publicKey)[12:]  →  the key really owns the account')));
 
     const st = (ok, t, d) => h('li', { class: `status ${ok ? 'ok' : 'todo'}` }, h('span', { class: 'status-icon' }, ok ? '✓' : '◐'), h('div', null, h('div', { class: 'strong' }, t), h('div', { class: 'note' }, d)));
+    // Validator signatures depend on the network: a phase 3b network has the
+    // ML-DSA-44 deposit contract (1,312-byte validator keys), older ones Ethereum's.
+    const PQ_DEPOSIT_CODEHASH = '0xbd025f60e19bc790971e752f7d488846abb36bcbb695cb5a29f86daa7ea3aba4';
+    const valItem = st(false, 'Validator signatures (phase 3)', 'Checking which deposit contract this network uses…');
+    rpc.batch([['eth_getCode', ['0x00000000219ab540356cBB839Cbe05303d7705Fa', 'latest']]]).then(([code]) => {
+      if (!live(token)) return;
+      const pq = code && code !== '0x' && K.toHex(K.keccak256(K.fromHex(code))).toLowerCase() === PQ_DEPOSIT_CODEHASH;
+      valItem.replaceWith(pq
+        ? st(true, 'Validator signatures (phase 3b)', 'ML-DSA-44: this network\'s deposit contract takes 1,312-byte validator keys, so block, attestation, RANDAO and sync committee signatures are post-quantum. They do not aggregate; aggregation for large validator sets is phase 3c (prototype).')
+        : st(false, 'Validator signatures (roadmap, phase 3)', 'BLS12-381, as on Ethereum: this network was created before phase 3b, which uses ML-DSA-44 validator keys in a new network.'));
+    }).catch(() => valItem.replaceWith(st(false, 'Validator signatures (phase 3)', 'Could not read the deposit contract: ML-DSA-44 on networks created with phase 3b, BLS12-381 on older ones.')));
     const status = panel('What is quantum-safe today', null, h('ul', { class: 'status-list' },
       st(true, 'Account keys and transaction signatures', 'ML-DSA-44 on every transaction. ECDSA transactions are rejected by the pool, the RPC and block validation.'),
       st(true, 'Signature checks inside smart contracts', 'Precompiles 0x12, 0x13, 0x14 verify ML-DSA-44 / 65 / 87 (EIP-8355 interface).'),
@@ -754,10 +768,10 @@
       st(true, 'Execution ↔ consensus link (Engine API)', 'HMAC-SHA256 with a 256-bit secret, symmetric and quantum-safe.'),
       st(true, 'Node-to-node encryption (phase 2a)', 'Hybrid key exchange: secp256k1 + ML-KEM-768 between execution nodes, X25519 + ML-KEM-768 over QUIC between beacon nodes.'),
       st(true, 'Node identities (phase 2b)', 'Every node proves an ML-DSA-44 key when it connects, on both layers. Peer discovery still uses classical keys.'),
-      st(false, 'Validator signatures (roadmap, phase 3)', 'Still BLS12-381, as on Ethereum. Planned: hash-based signatures for validators.'),
+      valItem,
       st(false, 'Blob data commitments (roadmap, phase 4)', 'KZG is classical; blob transactions are disabled until a quantum-safe design.')));
 
-    view().replaceChildren(
+    show(
       h('section', { class: 'hero reveal' },
         h('div', { class: 'eyebrow' }, 'Quantum security'),
         h('h1', { class: 'title' }, 'Built to survive ', h('span', { class: 'grad' }, 'quantum computers')),
@@ -807,7 +821,7 @@
   // ================================================================ search
   async function runSearch(token, q) {
     q = q.trim();
-    view().replaceChildren(loading('Searching…'));
+    show(loading('Searching…'));
     if (/^#?\d+$/.test(q.replace(/,/g, ''))) return void (location.hash = `#/block/${q.replace(/[#,]/g, '')}`);
     if (isAddr(q)) return void (location.hash = `#/address/${q}`);
     if (isHash(q)) {
@@ -815,9 +829,9 @@
       if (!live(token)) return;
       if (tx) return void location.replace(`#/tx/${q}`);
       if (blk) return void location.replace(`#/block/${num(blk.number)}`);
-      return view().replaceChildren(errorBox('No transaction or block with that hash on this node.'));
+      return show(errorBox('No transaction or block with that hash on this node.'));
     }
-    view().replaceChildren(errorBox('Search for a block number, a transaction or block hash (0x + 64 hex), or an address (0x + 40 hex).'));
+    show(errorBox('Search for a block number, a transaction or block hash (0x + 64 hex), or an address (0x + 40 hex).'));
   }
 
   function wireSearch(form) {
