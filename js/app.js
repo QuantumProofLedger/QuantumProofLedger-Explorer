@@ -752,8 +752,9 @@
       st(true, 'Wallet keystores', 'scrypt + AES-256-GCM, which keeps a 128-bit margin against Grover\'s algorithm.'),
       st(true, 'Hashes, addresses and state', 'Keccak-256: quantum computers only halve its strength, leaving a large margin.'),
       st(true, 'Execution ↔ consensus link (Engine API)', 'HMAC-SHA256 with a 256-bit secret, symmetric and quantum-safe.'),
+      st(true, 'Node-to-node encryption (phase 2a)', 'Hybrid key exchange: secp256k1 + ML-KEM-768 between execution nodes, X25519 + ML-KEM-768 over QUIC between beacon nodes.'),
+      st(true, 'Node identities (phase 2b)', 'Every node proves an ML-DSA-44 key when it connects, on both layers. Peer discovery still uses classical keys.'),
       st(false, 'Validator signatures (roadmap, phase 3)', 'Still BLS12-381, as on Ethereum. Planned: hash-based signatures for validators.'),
-      st(false, 'Node-to-node encryption (roadmap, phase 2)', 'Still classical key exchange. Planned: hybrid X25519 + ML-KEM handshakes. No funds depend on it.'),
       st(false, 'Blob data commitments (roadmap, phase 4)', 'KZG is classical; blob transactions are disabled until a quantum-safe design.')));
 
     view().replaceChildren(
