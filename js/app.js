@@ -89,6 +89,22 @@
     3: 'Blob (EIP-4844)',
     4: 'Set code (EIP-7702)',
     16: 'Post-quantum · ML-DSA-44',
+    17: 'Post-quantum blob · ML-DSA-44',
+  };
+
+  // Rows for a post-quantum blob transaction (type 0x11, phase 4): its blobs
+  // are committed with hash-based (pqblob) commitments, not KZG; versioned
+  // hashes start with 0x11. The blobs themselves live on the consensus layer.
+  const blobRows = (tx, rc) => {
+    const hashes = tx.blobVersionedHashes || [];
+    return [
+      ['Blobs', `${fmtInt(hashes.length)} blob${hashes.length === 1 ? '' : 's'}`, h('span', { class: 'muted small' }, ' · hash-based commitments (pqblob), no KZG')],
+      ...hashes.map((v, i) => [`Blob ${i} versioned hash`, h('span', { class: 'mono wrap small' }, v), copyBtn(v)]),
+      ['Blob fee', rc && rc.blobGasUsed ? ksr(big(rc.blobGasUsed) * big(rc.blobGasPrice), 12) : h('span', { class: 'muted' }, 'when mined'),
+        h('span', { class: 'muted small' }, rc && rc.blobGasUsed
+          ? ` · ${fmtInt(num(rc.blobGasUsed))} blob gas at ${gwei(big(rc.blobGasPrice))}, max ${gwei(big(tx.maxFeePerBlobGas))}`
+          : ` · max ${gwei(big(tx.maxFeePerBlobGas))} per blob gas`)],
+    ];
   };
 
   // ---- labels for well-known addresses
@@ -151,7 +167,7 @@
   }
 
   function quantumBlockPanel(token, txs) {
-    const pqTxs = txs.filter((t) => num(t.type) === 16);
+    const pqTxs = txs.filter((t) => PQ.isPQType(num(t.type)));
     const bar = h('div', { class: 'progress' }, h('i'));
     const status = h('div', { class: 'verdict-title' }, `Verifying ${pqTxs.length} signature${pqTxs.length === 1 ? '' : 's'} in your browser…`);
     const note = h('div', { class: 'note' }, 'Each ML-DSA-44 signature is checked against its transaction with NIST FIPS 204, right here.');
@@ -356,7 +372,7 @@
     };
     set('q-pct', `${pct === 100 ? '100' : pct.toFixed(1)}%`);
     set('q-ecdsa', fmtInt(seenTotal - seenPq));
-    verifyMany(txList.filter((t) => num(t.type) === 16), (r, i, tx) => {
+    verifyMany(txList.filter((t) => PQ.isPQType(num(t.type))), (r, i, tx) => {
       const row = document.querySelector(`#home-txs [data-tx="${tx.hash}"] .pqb`);
       if (row) {
         row.textContent = r.ok ? 'PQ ✓' : 'PQ ✗';
@@ -479,7 +495,7 @@
               h('span', { class: 'fromto' }, h('span', { class: 'muted' }, 'From '), linkAddr(tx.from, { head: 6, tail: 4 })),
               h('span', { class: 'fromto' }, h('span', { class: 'muted' }, 'To '), tx.to ? linkAddr(tx.to, { head: 6, tail: 4 }) : h('span', { class: 'tag' }, 'Contract creation'))),
             h('span', { class: 'end' }, h('span', { class: 'value-chip' }, ksr(big(tx.value), 4)),
-              num(tx.type) === 16 ? h('span', { class: 'badge pq pqb', title: 'ML-DSA-44 signed; checked by your browser' }, 'PQ') : badge('ECDSA', 'err')))),
+              PQ.isPQType(num(tx.type)) ? h('span', { class: 'badge pq pqb', title: 'ML-DSA-44 signed; checked by your browser' }, 'PQ') : badge('ECDSA', 'err')))),
       );
     }
 
@@ -487,7 +503,7 @@
     const seen = new Map();
     for (const b of blocks) for (const t of b.transactions) seen.set(t.hash, t);
     for (const t of deepTxs || []) seen.set(t.tx.hash, t.tx);
-    const seenPq = [...seen.values()].filter((t) => num(t.type) === 16).length;
+    const seenPq = [...seen.values()].filter((t) => PQ.isPQType(num(t.type))).length;
     updateShield(txs.map((t) => t.tx), seen.size, seenPq);
     shownTop = top;
   }
@@ -601,7 +617,7 @@
     show(
       h('div', { class: 'page-head reveal' }, h('div', null, h('div', { class: 'eyebrow' }, 'Transaction'), h('h1', { class: 'page-title mono wrap' }, hashText(hash, 14, 10))),
         pending ? badge('Pending', 'warn big') : ok ? badge('✓ Success', 'ok big') : badge('✗ Failed', 'err big')),
-      panel('Overview', type === 16 ? badge('Post-quantum', 'pq') : null, kv([
+      panel('Overview', PQ.isPQType(type) ? badge(type === PQ.PQ_BLOB_TX ? 'Post-quantum blob' : 'Post-quantum', 'pq') : null, kv([
         ['Transaction hash', h('span', { class: 'mono wrap' }, hash), copyBtn(hash)],
         ['Status', pending ? badge('Pending (in the pool)', 'warn') : ok ? badge('Success', 'ok') : badge('Failed (reverted)', 'err')],
         ['Block', blockNum !== null ? [linkBlock(blockNum), ' ', statusBadge(blockNum), h('span', { class: 'muted small' }, ` ${fmtInt(head - blockNum + 1)} confirmation${head - blockNum ? 's' : ''}`)] : h('span', { class: 'muted' }, 'not yet included')],
@@ -614,6 +630,7 @@
         ['Gas', rc ? gasBar(Number(gasUsed), num(tx.gas)) : `limit ${fmtInt(num(tx.gas))}`],
         ['Gas price', gwei(price), tx.maxFeePerGas ? h('span', { class: 'muted small' }, ` · max ${gwei(big(tx.maxFeePerGas))}, tip ${gwei(big(tx.maxPriorityFeePerGas))}`) : null],
         ['Type', `${TX_TYPES[type] || 'Unknown'} (0x${type.toString(16)})`],
+        ...(type === PQ.PQ_BLOB_TX ? blobRows(tx, rc) : []),
         ['Nonce', fmtInt(num(tx.nonce)), tx.transactionIndex ? h('span', { class: 'muted small' }, ` · position ${num(tx.transactionIndex)} in block`) : null],
         ['Input data', hexBox(tx.input, 'Show input')],
       ])),
@@ -744,7 +761,7 @@
     const step = (n, t, d) => h('li', { class: 'step' }, h('span', { class: 'hexnum' }, h('span', null, String(n))), h('div', null, h('div', { class: 'strong' }, t), h('div', { class: 'note mono-note' }, d)));
     const steps = panel('How your browser checks a transaction', null, h('ol', { class: 'steps' },
       step(1, 'Download the transaction from the node', 'eth_getTransactionByHash → fields, pqPublicKey (1,312 B), pqSignature (2,420 B)'),
-      step(2, 'Rebuild the exact message that was signed', 'keccak256(0x10 ‖ rlp([chainId, nonce, fees, gas, to, value, data, accessList, publicKey]))'),
+      step(2, 'Rebuild the exact message that was signed', 'keccak256(0x10 ‖ rlp([chainId, nonce, fees, gas, to, value, data, accessList, publicKey])); a blob transaction (0x11) also signs maxFeePerBlobGas and the blob versioned hashes'),
       step(3, 'Verify the lattice signature (NIST FIPS 204)', 'ML-DSA-44.Verify(publicKey, message, signature, context = "ksarovar/tx/v1")'),
       step(4, 'Check the sender', 'sender == keccak256(publicKey)[12:]  →  the key really owns the account')));
 
@@ -769,7 +786,7 @@
       st(true, 'Node-to-node encryption (phase 2a)', 'Hybrid key exchange: secp256k1 + ML-KEM-768 between execution nodes, X25519 + ML-KEM-768 over QUIC between beacon nodes.'),
       st(true, 'Node identities (phase 2b)', 'Every node proves an ML-DSA-44 key when it connects, on both layers. Peer discovery still uses classical keys.'),
       valItem,
-      st(false, 'Blob data commitments (roadmap, phase 4)', 'KZG is classical; blob transactions are disabled until a quantum-safe design.')));
+      st(true, 'Blob data commitments (phase 4)', 'Post-quantum blob transactions (type 0x11, ML-DSA-44 signed) commit to their data with SHA-256 Merkle trees instead of KZG, so nodes that only sample part of the data can still check it, and bad data is answered with fraud proofs. A network turns them on in its genesis; Ethereum\'s KZG blob transactions (type 3) are always rejected.')));
 
     show(
       h('section', { class: 'hero reveal' },
