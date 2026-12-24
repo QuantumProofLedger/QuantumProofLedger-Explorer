@@ -25,7 +25,9 @@ at any node they trust.
   known event names, and a **post-quantum signature panel**: the 1,312-byte
   ML-DSA-44 public key and 2,420-byte signature, re-verified in your browser
   exactly as the node does (below), plus the check that
-  `keccak256(publicKey)[12:]` equals the sender address.
+  `keccak256(publicKey)[12:]` equals the sender address. Post-quantum blob
+  transactions (type `0x11`) also show their blob count, versioned hashes
+  (which start with `0x11`) and blob fee.
 * **Quantum security page (`#/quantum`):** how Ksarovar compares with ECDSA
   chains, what is and is not post-quantum today, and a live check of recent
   signatures.
@@ -43,14 +45,22 @@ at any node they trust.
 
 ## Signature verification in the browser
 
-For each type `0x10` transaction the explorer repeats the node's checks:
+For each post-quantum transaction (type `0x10`, and the blob type `0x11`)
+the explorer repeats the node's checks:
 
 ```
-sighash = keccak256(0x10 || rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas,
-                                 gas, to, value, data, accessList, publicKey]))
+0x10:   sighash = keccak256(0x10 || rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas,
+                                         gas, to, value, data, accessList, publicKey]))
+0x11:   sighash = keccak256(0x11 || rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas,
+                                         gas, to, value, data, accessList,
+                                         maxFeePerBlobGas, blobVersionedHashes, publicKey]))
 valid   = ML-DSA-44.Verify(publicKey, sighash, signature, context = "ksarovar/tx/v1")
 sender  = keccak256(publicKey)[12:]   must equal the transaction's "from"
 ```
+
+Blob transactions exist only on networks that turn them on in their genesis
+(Ksarovar phase 4). The explorer shows their versioned hashes; the blob data
+itself is kept by the beacon nodes, not by the execution RPC.
 
 ML-DSA-44 comes from the open-source `@noble/post-quantum` library
 (`js/vendor/noble-ml-dsa.min.js`), which is self-audited and not yet
@@ -100,7 +110,7 @@ indexing service, which is exactly what this explorer avoids.
 | `js/config.js` | Defaults (node URLs, labels) |
 | `js/rpc.js` | JSON-RPC client: batches, WebSocket live heads, polling fallback |
 | `js/keccak.js` | Keccak-256 and EIP-55 checksums (no dependencies) |
-| `js/pq.js` | Type `0x10` signing hash and ML-DSA-44 signature verification |
+| `js/pq.js` | Type `0x10` and `0x11` signing hashes and ML-DSA-44 signature verification |
 | `js/vendor/noble-ml-dsa.min.js` | ML-DSA-44 from `@noble/post-quantum` (bundled) |
 | `js/app.js` | Router and pages: dashboard, block, transaction, address, quantum security, search |
 | `js/fx.js` | Background animation (shared with the faucet) |

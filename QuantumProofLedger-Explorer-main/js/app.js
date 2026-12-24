@@ -89,6 +89,22 @@
     3: 'Blob (EIP-4844)',
     4: 'Set code (EIP-7702)',
     16: 'Post-quantum · ML-DSA-44',
+    17: 'Post-quantum blob · ML-DSA-44',
+  };
+
+  // Rows for a post-quantum blob transaction (type 0x11, phase 4): its blobs
+  // are committed with hash-based (pqblob) commitments, not KZG; versioned
+  // hashes start with 0x11. The blobs themselves live on the consensus layer.
+  const blobRows = (tx, rc) => {
+    const hashes = tx.blobVersionedHashes || [];
+    return [
+      ['Blobs', `${fmtInt(hashes.length)} blob${hashes.length === 1 ? '' : 's'}`, h('span', { class: 'muted small' }, ' · hash-based commitments (pqblob), no KZG')],
+      ...hashes.map((v, i) => [`Blob ${i} versioned hash`, h('span', { class: 'mono wrap small' }, v), copyBtn(v)]),
+      ['Blob fee', rc && rc.blobGasUsed ? ksr(big(rc.blobGasUsed) * big(rc.blobGasPrice), 12) : h('span', { class: 'muted' }, 'when mined'),
+        h('span', { class: 'muted small' }, rc && rc.blobGasUsed
+          ? ` · ${fmtInt(num(rc.blobGasUsed))} blob gas at ${gwei(big(rc.blobGasPrice))}, max ${gwei(big(tx.maxFeePerBlobGas))}`
+          : ` · max ${gwei(big(tx.maxFeePerBlobGas))} per blob gas`)],
+    ];
   };
 
   // ---- labels for well-known addresses
@@ -151,7 +167,7 @@
   }
 
   function quantumBlockPanel(token, txs) {
-    const pqTxs = txs.filter((t) => num(t.type) === 16);
+    const pqTxs = txs.filter((t) => PQ.isPQType(num(t.type)));
     const bar = h('div', { class: 'progress' }, h('i'));
     const status = h('div', { class: 'verdict-title' }, `Verifying ${pqTxs.length} signature${pqTxs.length === 1 ? '' : 's'} in your browser…`);
     const note = h('div', { class: 'note' }, 'Each ML-DSA-44 signature is checked against its transaction with NIST FIPS 204, right here.');
@@ -285,6 +301,9 @@
   let routeToken = 0;
   let currentView = null;
   const view = () => $('#view');
+  // Puts a page into #view. Optional parts are passed as null/false; the DOM's own
+  // replaceChildren() would show those as the text "null", so they are dropped here.
+  const show = (...kids) => view().replaceChildren(...kids.filter((k) => k !== null && k !== undefined && k !== false));
 
   function route() {
     const token = ++routeToken;
@@ -293,14 +312,14 @@
     window.scrollTo({ top: 0 });
     document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.page === (page || 'home')));
     currentView = page || 'home';
-    const guard = (fn) => fn(token).catch((e) => token === routeToken && view().replaceChildren(errorBox(e.message)));
+    const guard = (fn) => fn(token).catch((e) => token === routeToken && show(errorBox(e.message)));
     if (!page) return guard(renderHome);
     if (page === 'block') return guard((t) => renderBlock(t, arg));
     if (page === 'tx') return guard((t) => renderTx(t, arg));
     if (page === 'address') return guard((t) => renderAddress(t, arg));
     if (page === 'search') return guard((t) => runSearch(t, arg));
     if (page === 'quantum') return guard(renderQuantum);
-    view().replaceChildren(errorBox('Page not found.'));
+    show(errorBox('Page not found.'));
   }
   const live = (token) => token === routeToken;
 
@@ -309,7 +328,7 @@
     h('div', { class: 'stat' }, h('span', { class: 'label' }, labelText), h('span', { class: 'value', id: `s-${key}` }, '…'), h('span', { class: 'sub', id: `s-${key}-sub` }, sub || ''));
 
   async function renderHome(token) {
-    view().replaceChildren(
+    show(
       h('section', { class: 'hero reveal' },
         h('h1', { class: 'title' }, 'Explore the ', h('span', { class: 'grad' }, 'post-quantum'), ' chain'),
         h('p', { class: 'lede' }, 'Blocks, transactions and accounts of Ksarovar, read live from the node by your browser. No servers, no database, no indexer.')),
@@ -353,7 +372,7 @@
     };
     set('q-pct', `${pct === 100 ? '100' : pct.toFixed(1)}%`);
     set('q-ecdsa', fmtInt(seenTotal - seenPq));
-    verifyMany(txList.filter((t) => num(t.type) === 16), (r, i, tx) => {
+    verifyMany(txList.filter((t) => PQ.isPQType(num(t.type))), (r, i, tx) => {
       const row = document.querySelector(`#home-txs [data-tx="${tx.hash}"] .pqb`);
       if (row) {
         row.textContent = r.ok ? 'PQ ✓' : 'PQ ✗';
@@ -476,7 +495,7 @@
               h('span', { class: 'fromto' }, h('span', { class: 'muted' }, 'From '), linkAddr(tx.from, { head: 6, tail: 4 })),
               h('span', { class: 'fromto' }, h('span', { class: 'muted' }, 'To '), tx.to ? linkAddr(tx.to, { head: 6, tail: 4 }) : h('span', { class: 'tag' }, 'Contract creation'))),
             h('span', { class: 'end' }, h('span', { class: 'value-chip' }, ksr(big(tx.value), 4)),
-              num(tx.type) === 16 ? h('span', { class: 'badge pq pqb', title: 'ML-DSA-44 signed; checked by your browser' }, 'PQ') : badge('ECDSA', 'err')))),
+              PQ.isPQType(num(tx.type)) ? h('span', { class: 'badge pq pqb', title: 'ML-DSA-44 signed; checked by your browser' }, 'PQ') : badge('ECDSA', 'err')))),
       );
     }
 
@@ -484,20 +503,20 @@
     const seen = new Map();
     for (const b of blocks) for (const t of b.transactions) seen.set(t.hash, t);
     for (const t of deepTxs || []) seen.set(t.tx.hash, t.tx);
-    const seenPq = [...seen.values()].filter((t) => num(t.type) === 16).length;
+    const seenPq = [...seen.values()].filter((t) => PQ.isPQType(num(t.type))).length;
     updateShield(txs.map((t) => t.tx), seen.size, seenPq);
     shownTop = top;
   }
 
   // ================================================================ block
   async function renderBlock(token, id) {
-    view().replaceChildren(loading());
+    show(loading());
     let b;
     if (/^\d+$/.test(id)) b = await rpc.call('eth_getBlockByNumber', [hex(id), true]);
     else if (isHash(id)) b = await rpc.call('eth_getBlockByHash', [id, true]);
     else throw new Error('That is not a block number or block hash.');
     if (!live(token)) return;
-    if (!b) return view().replaceChildren(errorBox(`Block ${id} was not found (it may not exist yet).`));
+    if (!b) return show(errorBox(`Block ${id} was not found (it may not exist yet).`));
     const n = num(b.number);
     const gasUsed = num(b.gasUsed);
     const burned = big(b.baseFeePerGas) * big(b.gasUsed);
@@ -516,7 +535,7 @@
         h('span', { class: 'end' }, h('span', { class: 'value-chip' }, ksr(big(tx.value), 4)))));
 
     const wd = b.withdrawals || [];
-    view().replaceChildren(
+    show(
       h('div', { class: 'page-head reveal' }, h('div', null, h('div', { class: 'eyebrow' }, 'Block'), h('h1', { class: 'page-title mono' }, `#${fmtInt(n)}`)), nav),
       panel('Overview', statusBadge(n), kv([
         ['Block hash', h('span', { class: 'mono wrap' }, b.hash), copyBtn(b.hash)],
@@ -550,10 +569,10 @@
   // ================================================================ transaction
   async function renderTx(token, hash) {
     if (!isHash(hash)) throw new Error('That is not a transaction hash (0x + 64 hex characters).');
-    view().replaceChildren(loading());
+    show(loading());
     const [tx, rc] = await rpc.batch([['eth_getTransactionByHash', [hash]], ['eth_getTransactionReceipt', [hash]]]);
     if (!live(token)) return;
-    if (!tx) return view().replaceChildren(errorBox('Transaction not found on this node.'));
+    if (!tx) return show(errorBox('Transaction not found on this node.'));
     const blockNum = tx.blockNumber ? num(tx.blockNumber) : null;
     const block = blockNum !== null ? (await fetchBlocks([blockNum]))[0] : null;
     if (!live(token)) return;
@@ -595,10 +614,10 @@
     }
 
     const logs = rc?.logs || [];
-    view().replaceChildren(
+    show(
       h('div', { class: 'page-head reveal' }, h('div', null, h('div', { class: 'eyebrow' }, 'Transaction'), h('h1', { class: 'page-title mono wrap' }, hashText(hash, 14, 10))),
         pending ? badge('Pending', 'warn big') : ok ? badge('✓ Success', 'ok big') : badge('✗ Failed', 'err big')),
-      panel('Overview', type === 16 ? badge('Post-quantum', 'pq') : null, kv([
+      panel('Overview', PQ.isPQType(type) ? badge(type === PQ.PQ_BLOB_TX ? 'Post-quantum blob' : 'Post-quantum', 'pq') : null, kv([
         ['Transaction hash', h('span', { class: 'mono wrap' }, hash), copyBtn(hash)],
         ['Status', pending ? badge('Pending (in the pool)', 'warn') : ok ? badge('Success', 'ok') : badge('Failed (reverted)', 'err')],
         ['Block', blockNum !== null ? [linkBlock(blockNum), ' ', statusBadge(blockNum), h('span', { class: 'muted small' }, ` ${fmtInt(head - blockNum + 1)} confirmation${head - blockNum ? 's' : ''}`)] : h('span', { class: 'muted' }, 'not yet included')],
@@ -611,6 +630,7 @@
         ['Gas', rc ? gasBar(Number(gasUsed), num(tx.gas)) : `limit ${fmtInt(num(tx.gas))}`],
         ['Gas price', gwei(price), tx.maxFeePerGas ? h('span', { class: 'muted small' }, ` · max ${gwei(big(tx.maxFeePerGas))}, tip ${gwei(big(tx.maxPriorityFeePerGas))}`) : null],
         ['Type', `${TX_TYPES[type] || 'Unknown'} (0x${type.toString(16)})`],
+        ...(type === PQ.PQ_BLOB_TX ? blobRows(tx, rc) : []),
         ['Nonce', fmtInt(num(tx.nonce)), tx.transactionIndex ? h('span', { class: 'muted small' }, ` · position ${num(tx.transactionIndex)} in block`) : null],
         ['Input data', hexBox(tx.input, 'Show input')],
       ])),
@@ -630,7 +650,7 @@
   // ================================================================ address
   async function renderAddress(token, addr) {
     if (!isAddr(addr)) throw new Error('That is not an address (0x + 40 hex characters).');
-    view().replaceChildren(loading());
+    show(loading());
     const [bal, nonce, code] = await rpc.batch([
       ['eth_getBalance', [addr, 'latest']],
       ['eth_getTransactionCount', [addr, 'latest']],
@@ -699,7 +719,7 @@
     }
     more.addEventListener('click', () => scan().catch((e) => (info.textContent = e.message)));
 
-    view().replaceChildren(
+    show(
       h('div', { class: 'page-head reveal' },
         h('div', null, h('div', { class: 'eyebrow' }, isContract ? 'Contract' : 'Account'),
           h('h1', { class: 'page-title mono wrap' }, hashText(c, 12, 10)), label(c) ? h('div', null, h('span', { class: 'tag big' }, label(c))) : null),
@@ -741,22 +761,34 @@
     const step = (n, t, d) => h('li', { class: 'step' }, h('span', { class: 'hexnum' }, h('span', null, String(n))), h('div', null, h('div', { class: 'strong' }, t), h('div', { class: 'note mono-note' }, d)));
     const steps = panel('How your browser checks a transaction', null, h('ol', { class: 'steps' },
       step(1, 'Download the transaction from the node', 'eth_getTransactionByHash → fields, pqPublicKey (1,312 B), pqSignature (2,420 B)'),
-      step(2, 'Rebuild the exact message that was signed', 'keccak256(0x10 ‖ rlp([chainId, nonce, fees, gas, to, value, data, accessList, publicKey]))'),
+      step(2, 'Rebuild the exact message that was signed', 'keccak256(0x10 ‖ rlp([chainId, nonce, fees, gas, to, value, data, accessList, publicKey])); a blob transaction (0x11) also signs maxFeePerBlobGas and the blob versioned hashes'),
       step(3, 'Verify the lattice signature (NIST FIPS 204)', 'ML-DSA-44.Verify(publicKey, message, signature, context = "ksarovar/tx/v1")'),
       step(4, 'Check the sender', 'sender == keccak256(publicKey)[12:]  →  the key really owns the account')));
 
     const st = (ok, t, d) => h('li', { class: `status ${ok ? 'ok' : 'todo'}` }, h('span', { class: 'status-icon' }, ok ? '✓' : '◐'), h('div', null, h('div', { class: 'strong' }, t), h('div', { class: 'note' }, d)));
+    // Validator signatures depend on the network: a phase 3b network has the
+    // ML-DSA-44 deposit contract (1,312-byte validator keys), older ones Ethereum's.
+    const PQ_DEPOSIT_CODEHASH = '0xbd025f60e19bc790971e752f7d488846abb36bcbb695cb5a29f86daa7ea3aba4';
+    const valItem = st(false, 'Validator signatures (phase 3)', 'Checking which deposit contract this network uses…');
+    rpc.batch([['eth_getCode', ['0x00000000219ab540356cBB839Cbe05303d7705Fa', 'latest']]]).then(([code]) => {
+      if (!live(token)) return;
+      const pq = code && code !== '0x' && K.toHex(K.keccak256(K.fromHex(code))).toLowerCase() === PQ_DEPOSIT_CODEHASH;
+      valItem.replaceWith(pq
+        ? st(true, 'Validator signatures (phase 3b)', 'ML-DSA-44: this network\'s deposit contract takes 1,312-byte validator keys, so block, attestation, RANDAO and sync committee signatures are post-quantum. They do not aggregate; aggregation for large validator sets is phase 3c (prototype).')
+        : st(false, 'Validator signatures (roadmap, phase 3)', 'BLS12-381, as on Ethereum: this network was created before phase 3b, which uses ML-DSA-44 validator keys in a new network.'));
+    }).catch(() => valItem.replaceWith(st(false, 'Validator signatures (phase 3)', 'Could not read the deposit contract: ML-DSA-44 on networks created with phase 3b, BLS12-381 on older ones.')));
     const status = panel('What is quantum-safe today', null, h('ul', { class: 'status-list' },
       st(true, 'Account keys and transaction signatures', 'ML-DSA-44 on every transaction. ECDSA transactions are rejected by the pool, the RPC and block validation.'),
       st(true, 'Signature checks inside smart contracts', 'Precompiles 0x12, 0x13, 0x14 verify ML-DSA-44 / 65 / 87 (EIP-8355 interface).'),
       st(true, 'Wallet keystores', 'scrypt + AES-256-GCM, which keeps a 128-bit margin against Grover\'s algorithm.'),
       st(true, 'Hashes, addresses and state', 'Keccak-256: quantum computers only halve its strength, leaving a large margin.'),
       st(true, 'Execution ↔ consensus link (Engine API)', 'HMAC-SHA256 with a 256-bit secret, symmetric and quantum-safe.'),
-      st(false, 'Validator signatures (roadmap, phase 3)', 'Still BLS12-381, as on Ethereum. Planned: hash-based signatures for validators.'),
-      st(false, 'Node-to-node encryption (roadmap, phase 2)', 'Still classical key exchange. Planned: hybrid X25519 + ML-KEM handshakes. No funds depend on it.'),
-      st(false, 'Blob data commitments (roadmap, phase 4)', 'KZG is classical; blob transactions are disabled until a quantum-safe design.')));
+      st(true, 'Node-to-node encryption (phase 2a)', 'Hybrid key exchange: secp256k1 + ML-KEM-768 between execution nodes, X25519 + ML-KEM-768 over QUIC between beacon nodes.'),
+      st(true, 'Node identities (phase 2b)', 'Every node proves an ML-DSA-44 key when it connects, on both layers. Peer discovery still uses classical keys.'),
+      valItem,
+      st(true, 'Blob data commitments (phase 4)', 'Post-quantum blob transactions (type 0x11, ML-DSA-44 signed) commit to their data with SHA-256 Merkle trees instead of KZG, so nodes that only sample part of the data can still check it, and bad data is answered with fraud proofs. A network turns them on in its genesis; Ethereum\'s KZG blob transactions (type 3) are always rejected.')));
 
-    view().replaceChildren(
+    show(
       h('section', { class: 'hero reveal' },
         h('div', { class: 'eyebrow' }, 'Quantum security'),
         h('h1', { class: 'title' }, 'Built to survive ', h('span', { class: 'grad' }, 'quantum computers')),
@@ -806,7 +838,7 @@
   // ================================================================ search
   async function runSearch(token, q) {
     q = q.trim();
-    view().replaceChildren(loading('Searching…'));
+    show(loading('Searching…'));
     if (/^#?\d+$/.test(q.replace(/,/g, ''))) return void (location.hash = `#/block/${q.replace(/[#,]/g, '')}`);
     if (isAddr(q)) return void (location.hash = `#/address/${q}`);
     if (isHash(q)) {
@@ -814,9 +846,9 @@
       if (!live(token)) return;
       if (tx) return void location.replace(`#/tx/${q}`);
       if (blk) return void location.replace(`#/block/${num(blk.number)}`);
-      return view().replaceChildren(errorBox('No transaction or block with that hash on this node.'));
+      return show(errorBox('No transaction or block with that hash on this node.'));
     }
-    view().replaceChildren(errorBox('Search for a block number, a transaction or block hash (0x + 64 hex), or an address (0x + 40 hex).'));
+    show(errorBox('Search for a block number, a transaction or block hash (0x + 64 hex), or an address (0x + 40 hex).'));
   }
 
   function wireSearch(form) {
