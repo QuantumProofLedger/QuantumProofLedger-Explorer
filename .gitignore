@@ -30,6 +30,4 @@ logs/
 # Build / dist
 dist/
 build/
-
-# Screenshots
 shots/
